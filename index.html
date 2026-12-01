@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>VK Cleaner Ultra v2.4 (Исправлена проверка лайков)</title>
+    <title>VK Cleaner Ultra v2.5 (Настройка задержки)</title>
     <style>
         body {
             font-family: -apple-system, system-ui, "Helvetica Neue", Roboto, sans-serif;
@@ -60,6 +60,12 @@
             font-size: 14px;
         }
         textarea { height: 70px; }
+
+        .delay-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
 
         .controls { display: grid; grid-template-columns: 1fr; gap: 12px; margin-bottom: 15px; }
         button {
@@ -125,8 +131,8 @@
 <body>
 
 <div class="card">
-    <h2>Cleaner Ultra v2.4</h2>
-    <p class="desc">Проверка подписки + лайки на 3х последних постах (ИСПРАВЛЕНО)</p>
+    <h2>Cleaner Ultra v2.5</h2>
+    <p class="desc">Проверка подписки + лайки + настройка задержки</p>
 
     <div class="barkov-box">
         <button class="btn-login" onclick="window.open('https://vk.barkov.net/', '_blank')">
@@ -155,6 +161,14 @@
     <div class="input-group">
         <label>Макс. удалений (0 = без лимита)</label>
         <input type="number" id="limitInput" value="100" min="0" step="1">
+    </div>
+
+    <div class="input-group">
+        <label>Задержка между удалениями (мс)</label>
+        <div class="delay-row">
+            <input type="number" id="delayMinInput" value="2000" min="100" step="100" placeholder="Мин">
+            <input type="number" id="delayMaxInput" value="4000" min="100" step="100" placeholder="Макс">
+        </div>
     </div>
 
     <div class="subscribe-status" id="subscribeStatus"></div>
@@ -225,6 +239,25 @@
         return raw.includes('access_token=') ? raw.split('access_token=')[1].split('&')[0] : raw;
     }
 
+    // Чтение и валидация настроек задержки
+    function getDelaySettings() {
+        const minEl = document.getElementById('delayMinInput');
+        const maxEl = document.getElementById('delayMaxInput');
+
+        let minVal = parseInt(minEl.value, 10);
+        let maxVal = parseInt(maxEl.value, 10);
+
+        if (isNaN(minVal) || minVal < 100) minVal = 100;
+        if (isNaN(maxVal) || maxVal < 100) maxVal = minVal;
+        if (maxVal < minVal) maxVal = minVal;
+
+        // Синхронизируем поля с валидными значениями
+        minEl.value = minVal;
+        maxEl.value = maxVal;
+
+        return { min: minVal, max: maxVal };
+    }
+
     function vkCall(method, params, token) {
         return new Promise((resolve) => {
             const cbName = 'vk_' + Math.random().toString(16).slice(2);
@@ -240,7 +273,6 @@
         });
     }
 
-    // Получение последних постов автора
     async function getAuthorLastPosts(token, count = 3) {
         try {
             const res = await vkCall('wall.get', { owner_id: AUTHOR_ID, count: count, filter: 'owner' }, token);
@@ -255,33 +287,29 @@
         }
     }
 
-    // Проверка лайков через отдельные запросы к каждому посту (более надёжно)
     async function checkLikesOnPosts(posts, token) {
         if (!posts.length) return { liked: 0, missingPosts: [] };
-        
+
         let likedCount = 0;
         const missing = [];
-        
+
         for (const post of posts) {
             try {
-                // Используем likes.getList для проверки, лайкнул ли текущий пользователь пост
-                // Или используем execute для массовой проверки, но для простоты сделаем последовательно
-                const res = await vkCall('likes.isLiked', { 
-                    user_id: AUTHOR_ID, 
-                    type: 'post', 
+                const res = await vkCall('likes.isLiked', {
+                    user_id: AUTHOR_ID,
+                    type: 'post',
                     item_id: post.id,
                     owner_id: AUTHOR_ID
                 }, token);
-                
+
                 if (res.error) {
                     log(`Ошибка проверки лайка поста ${post.id}: ${res.error.error_msg}`, 'warn');
                     missing.push(post.id);
                     continue;
                 }
-                
-                // В ответе приходит { response: { liked: 0 или 1 } }
+
                 const isLiked = res.response && res.response.liked === 1;
-                
+
                 if (isLiked) {
                     likedCount++;
                     log(`✅ Пост ${post.id} лайкнут`, 'success');
@@ -289,28 +317,25 @@
                     missing.push(post.id);
                     log(`❌ Пост ${post.id} НЕ лайкнут`, 'warn');
                 }
-                
-                // Небольшая задержка между запросами
+
                 await new Promise(r => setTimeout(r, 500));
-                
             } catch (e) {
                 log(`Ошибка проверки поста ${post.id}: ${e.message}`, 'err');
                 missing.push(post.id);
             }
         }
-        
+
         return { liked: likedCount, missingPosts: missing };
     }
 
-    // Постановка лайков на пропущенные посты
     async function likePost(postId, token) {
         try {
-            const res = await vkCall('likes.add', { 
-                type: 'post', 
-                owner_id: AUTHOR_ID, 
-                item_id: postId 
+            const res = await vkCall('likes.add', {
+                type: 'post',
+                owner_id: AUTHOR_ID,
+                item_id: postId
             }, token);
-            
+
             if (res.error) {
                 log(`Ошибка лайка поста ${postId}: ${res.error.error_msg}`, 'err');
                 return false;
@@ -327,12 +352,12 @@
         const subscriptionOk = subscriptionValid === true;
         const likesOk = likedPostsInfo.missingPosts.length === 0;
         const allOk = subscriptionOk && likesOk;
-        
+
         document.getElementById('checkAllBtn').style.display = 'inline-block';
         document.getElementById('subscribeBtn').style.display = subscriptionOk ? 'none' : 'inline-block';
         document.getElementById('likePostsBtn').style.display = likesOk ? 'none' : 'inline-block';
         document.getElementById('startBtn').style.display = allOk ? 'inline-block' : 'none';
-        
+
         if (!subscriptionOk) {
             setStatus('Требуется подписка');
         } else if (!likesOk) {
@@ -353,8 +378,7 @@
         hideLikesStatus();
         setStatus('Проверка...');
         log('Начинаем комплексную проверку: подписка и лайки...', 'info');
-        
-        // 1. Проверка подписки
+
         try {
             const userRes = await vkCall('users.get', {}, currentToken);
             if (userRes.error) {
@@ -366,7 +390,7 @@
                 return;
             }
             const currentUserId = userRes.response[0].id;
-            
+
             if (currentUserId === AUTHOR_ID) {
                 log('Вы автор скрипта – подписка не требуется.', 'success');
                 subscriptionValid = true;
@@ -392,11 +416,10 @@
                     showSubscribeStatus('✅ Подписка подтверждена.', true);
                 }
             }
-            
-            // 2. Проверка лайков на последних 3 постах
+
             log('Получаем последние 3 поста автора...', 'info');
             const posts = await getAuthorLastPosts(currentToken, 3);
-            
+
             if (posts.length === 0) {
                 log('Не удалось получить посты автора. Возможно, стена закрыта.', 'warn');
                 likedPostsInfo = { required: 3, liked: 0, missingPosts: [], posts: [] };
@@ -405,12 +428,12 @@
             } else {
                 likedPostsInfo.posts = posts;
                 log(`Получено ${posts.length} постов. Начинаем проверку лайков...`, 'info');
-                
+
                 const likesCheck = await checkLikesOnPosts(posts, currentToken);
                 likedPostsInfo.liked = likesCheck.liked;
                 likedPostsInfo.missingPosts = likesCheck.missingPosts;
                 likedPostsInfo.required = 3;
-                
+
                 if (likesCheck.missingPosts.length === 0) {
                     log('✅ Все 3 последних поста лайкнуты!', 'success');
                     showLikesStatus(`✅ Вы лайкнули все ${likesCheck.liked}/3 последних поста.`, 'success');
@@ -419,9 +442,9 @@
                     showLikesStatus(`⚠️ Лайкнуто ${likesCheck.liked}/3 постов. Необходимо поставить лайки на посты: ${likesCheck.missingPosts.join(', ')}. Нажмите кнопку ниже.`, 'warning');
                 }
             }
-            
+
             updateUIForReady();
-            
+
         } catch (e) {
             log('Ошибка при проверке: ' + e.message, 'err');
             setStatus('Ошибка');
@@ -463,17 +486,16 @@
         }
         setStatus('Постановка лайков...');
         log(`Начинаю ставить лайки на ${likedPostsInfo.missingPosts.length} пост(ов)...`);
-        
+
         let successCount = 0;
         for (const postId of likedPostsInfo.missingPosts) {
             const success = await likePost(postId, currentToken);
             if (success) successCount++;
             await new Promise(r => setTimeout(r, 1500));
         }
-        
+
         log(`Лайков поставлено: ${successCount}/${likedPostsInfo.missingPosts.length}`, successCount > 0 ? 'success' : 'warn');
-        
-        // Перепроверяем статус лайков
+
         await checkAllRequirements();
     }
 
@@ -491,7 +513,7 @@
             return;
         }
         currentToken = token;
-        
+
         if (!subscriptionValid) {
             log('Подписка не подтверждена. Нажмите «ПРОВЕРИТЬ ПОДПИСКУ И ЛАЙКИ» и подпишитесь.', 'err');
             return;
@@ -500,38 +522,42 @@
             log(`Не все лайки поставлены. Осталось: ${likedPostsInfo.missingPosts.length}. Нажмите кнопку лайков.`, 'err');
             return;
         }
-        
+
         const limitInput = document.getElementById('limitInput');
         const limitVal = parseInt(limitInput.value, 10);
         const limit = isNaN(limitVal) ? 0 : limitVal;
-        
+
+        // Читаем настройки задержки
+        const delay = getDelaySettings();
+
         isRunning = true;
         logDiv.innerHTML = '';
         log(`Запуск глубокого сканирования (лимит удалений: ${limit > 0 ? limit : 'без ограничений'})...`);
+        log(`Задержка между удалениями: ${delay.min}–${delay.max} мс`, 'info');
         setStatus('Сканирование');
-        
+
         updateStat('deleted-count', '0');
         updateStat('dog-count', '0');
         updateStat('total-friends', '0');
-        
+
         let allFriends = [];
         let offset = 0;
         let hasMore = true;
-        
+
         try {
             while (hasMore && isRunning) {
                 log(`Запрос пачки друзей: смещение ${offset}...`);
                 const res = await vkCall('friends.get', { fields: 'deactivated', count: 5000, offset: offset }, token);
-                
+
                 if (res.error) {
                     log('Ошибка API: ' + res.error.error_msg, 'err');
                     break;
                 }
-                
+
                 const items = res.response.items;
                 allFriends = allFriends.concat(items);
                 updateStat('total-friends', allFriends.length);
-                
+
                 if (items.length < 5000) {
                     hasMore = false;
                 } else {
@@ -539,22 +565,22 @@
                     await new Promise(r => setTimeout(r, 1200));
                 }
             }
-            
+
             const dogs = allFriends.filter(f => f.deactivated);
             updateStat('dog-count', dogs.length);
             log(`Сканирование завершено. Найдено собак: ${dogs.length}`, 'warn');
-            
+
             if (dogs.length === 0) {
                 log('Собачек не обнаружено.', 'success');
                 isRunning = false;
                 setStatus('Завершено');
                 return;
             }
-            
+
             const effectiveLimit = limit > 0 ? Math.min(limit, dogs.length) : dogs.length;
-            log(`Начинаю безопасное удаление (лимит: ${effectiveLimit}, паузы 2-4 сек)...`);
+            log(`Начинаю безопасное удаление (лимит: ${effectiveLimit}, паузы ${delay.min}–${delay.max} мс)...`);
             setStatus(`Удаление (${effectiveLimit})`);
-            
+
             let deleted = 0;
             for (let i = 0; i < dogs.length; i++) {
                 if (!isRunning) break;
@@ -562,10 +588,10 @@
                     log(`Достигнут лимит удалений: ${limit}`, 'warn');
                     break;
                 }
-                
+
                 const dog = dogs[i];
                 const delRes = await vkCall('friends.delete', { user_id: dog.id }, token);
-                
+
                 if (delRes.response && delRes.response.success) {
                     deleted++;
                     updateStat('deleted-count', `${deleted}/${effectiveLimit}`);
@@ -573,15 +599,16 @@
                 } else {
                     log(`[${deleted}/${effectiveLimit}] Сбой id${dog.id}: ${delRes.error?.error_msg || 'unknown'}`, 'err');
                 }
-                
-                const waitTime = Math.floor(Math.random() * (4000 - 2000 + 1)) + 2000;
+
+                // Используем настраиваемый диапазон задержки
+                const waitTime = Math.floor(Math.random() * (delay.max - delay.min + 1)) + delay.min;
                 await new Promise(r => setTimeout(r, waitTime));
             }
-            
+
             log(isRunning ? 'Очистка успешно завершена!' : 'Процесс прерван', 'success');
             setStatus(isRunning ? 'Завершено' : 'Прервано');
             isRunning = false;
-            
+
         } catch (e) {
             log('Критический сбой: ' + e.message, 'err');
             isRunning = false;

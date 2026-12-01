@@ -118,7 +118,7 @@
             overflow-y: auto;
             line-height: 1.4;
             display: flex;
-            flex-direction: column-reverse;
+            flex-direction: column;
         }
         .log-success { color: #2ecc71; }
         .log-warn { color: #f1c40f; }
@@ -203,6 +203,8 @@
         const time = new Date().toLocaleTimeString();
         div.innerText = `[${time}] ${msg}`;
         logDiv.appendChild(div);
+        // автоскролл к последнему сообщению (внизу)
+        logDiv.scrollTop = logDiv.scrollHeight;
     }
 
     function updateStat(id, val) { document.getElementById(id).innerText = val; }
